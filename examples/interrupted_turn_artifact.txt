@@ -1,0 +1,19 @@
+=== What the LLM wrote ===
+"I'm really sorry to hear that. There's no pressure to sort it out today. I can check whether we can move the date."
+
+=== What the voice was sent (chunks, each tagged with the detected directive) ===
+  chunk[0] = "I'm really sorry to hear that. There's"  (meta_info['delivery'] = {'mode': 'calm', 'rate_pct': -15, 'pitch_pct': -5, 'lead_pause_ms': 600, 'reason': 'caller distress signal'})
+  chunk[1] = 'no pressure to sort it out today. I can'  (meta_info['delivery'] = {'mode': 'calm', 'rate_pct': -15, 'pitch_pct': -5, 'lead_pause_ms': 600, 'reason': 'caller distress signal'})
+  chunk[2] = 'check whether we can move the date.'  (meta_info['delivery'] = {'mode': 'calm', 'rate_pct': -15, 'pitch_pct': -5, 'lead_pause_ms': 600, 'reason': 'caller distress signal'})
+
+Caller barges in; actually heard: "I'm really sorry to hear that. There's no pressure to sort it out"
+
+=== What history kept (post-interruption trim) ===
+  {'role': 'user', 'content': "I lost my job last month. I can't pay this week.", 'asr_turn_id': 7}
+  {'role': 'assistant', 'content': "I'm really sorry to hear that. There's no pressure to sort it out", 'turn_id': 7, 'response_uid': 'resp-1'}
+
+=== What the transcript shows ===
+  user: I lost my job last month. I can't pay this week.
+  assistant: I'm really sorry to hear that. There's no pressure to sort it out
+
+(confirmed: no 'delivery' key anywhere in history or the transcript above)
