@@ -74,8 +74,10 @@ The current implementation intentionally keeps the scope small: detect once, pro
 
 ## 6. Supporting Artifacts
 
+- `examples/delivery_audio_out/` – before/after audio clips for both moments.
+- `examples/delivery_audio_demo.py` – Regenerates the audio clips. Run `python examples/delivery_audio_demo.py` from `bolna/` (needs `CARTESIA_API_KEY` / `CARTESIA_VOICE_ID` / `DEEPGRAM_AUTH_TOKEN` in `.env`).
 - `examples/interrupted_turn_artifact.txt` – Interrupted-turn verification.
-- `examples/delivery_interrupted_turn_demo.py` – Reproduces the interruption demonstration.
+- `examples/delivery_interrupted_turn_demo.py` – Reproduces the interruption demonstration. Run `python examples/delivery_interrupted_turn_demo.py` from `bolna/` (no credentials needed).
 - Tests: Run `pytest -k delivery` from `bolna/`.
 
 **AI assistance:** Claude Code was used for codebase exploration, implementation, and debugging. I reviewed the changes, provider documentation, and test results before accepting the implementation.
