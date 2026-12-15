@@ -1,0 +1,9 @@
+CREATE TABLE users (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    issuer VARBINARY(512) NOT NULL,
+    subject VARBINARY(255) NOT NULL,
+    display_name VARCHAR(255) CHARACTER SET utf8mb4,
+    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    last_login_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    CONSTRAINT uq_users_oidc_identity UNIQUE (issuer, subject)
+);

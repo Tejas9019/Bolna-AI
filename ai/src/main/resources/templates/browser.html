@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title th:text="${screen == 'login' ? 'Sign in | Bolna' : 'Talk to Bolna'}">Bolna</title>
+  <link rel="stylesheet" th:href="@{/ui/app.css}">
+  <script type="module" th:src="@{/ui/app.js}"></script>
+</head>
+<body>
+  <div id="app" th:attr="data-screen=${screen},data-display-name=${displayName},
+       data-csrf-token=${csrfToken},data-csrf-header=${csrfHeader},data-csrf-parameter=${csrfParameter}"></div>
+  <template id="identity-providers" th:if="${screen == 'login'}">
+    <a th:each="provider : ${providers}"
+       th:href="@{/oauth2/authorization/{id}(id=${provider.registrationId})}"
+       th:text="${provider.clientName}">Sign in</a>
+  </template>
+  <noscript><p>Enable JavaScript to use the Bolna voice assistant.</p></noscript>
+</body>
+</html>
