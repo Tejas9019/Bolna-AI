@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { CallbackPanel } from "./CallbackPanel";
 import { type Csrf, isRecordingSupported, useVoiceRecorder } from "./useVoiceRecorder";
 
 type CallDetails = {
@@ -92,6 +93,8 @@ export function CallPage({ displayName, csrf }: { displayName: string; csrf: Csr
             : "Calling is not configured. Set a phone number or enable browser voice."}
         </p>
       )}
+
+      <CallbackPanel csrf={csrf} />
 
       {details && (
         <section className="panel share" aria-labelledby="share-title">

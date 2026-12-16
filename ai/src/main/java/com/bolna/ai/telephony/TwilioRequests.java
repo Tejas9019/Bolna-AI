@@ -38,6 +38,30 @@ public class TwilioRequests {
         return "wss://" + URI.create(publicOrigin).getHost() + MEDIA;
     }
 
+    public String agentTwiml(boolean startRecording, boolean alreadyRecording) {
+        return agentTwiml(startRecording, alreadyRecording, null);
+    }
+
+    String agentTwiml(boolean startRecording, boolean alreadyRecording, String finishedUrl) {
+        String recording = "";
+        if (startRecording) {
+            recording = """
+                    <Say>This call will be recorded.</Say>
+                    <Start><Recording recordingStatusCallback="%s" recordingStatusCallbackMethod="POST"/></Start>
+                    """.formatted(webhook(CallbackDispatch.RECORDING));
+        } else if (alreadyRecording) {
+            recording = "<Say>This call is being recorded.</Say>";
+        }
+        return """
+                <Response>
+                  %s
+                  <Connect><Stream url="%s" statusCallback="%s" statusCallbackMethod="POST"/></Connect>
+                  %s
+                </Response>
+                """.formatted(recording, mediaUrl(), webhook(STATUS), finishedUrl == null ? "<Hangup/>"
+                        : "<Redirect method=\"POST\">" + finishedUrl + "</Redirect>");
+    }
+
     public boolean validWebhook(String path, String signature, Map<String, String> form) {
         return signature != null && validator.validate(webhook(path), form, signature);
     }

@@ -1,0 +1,52 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private ElastiCache capacity coordination for Bolna
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PrivateCacheSubnets:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Private cache subnets in separate Availability Zones
+  ApplicationSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: Security group of the Bolna application tasks
+  CacheNodeType:
+    Type: String
+    Default: cache.t4g.small
+Resources:
+  CacheSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow Bolna application tasks to access Valkey over TLS
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 6379
+          ToPort: 6379
+          SourceSecurityGroupId: !Ref ApplicationSecurityGroup
+  CacheSubnets:
+    Type: AWS::ElastiCache::SubnetGroup
+    Properties:
+      Description: Bolna private cache subnets
+      SubnetIds: !Ref PrivateCacheSubnets
+  VoiceSlots:
+    Type: AWS::ElastiCache::ReplicationGroup
+    Properties:
+      ReplicationGroupDescription: Bolna shared voice slot leases
+      Engine: valkey
+      EngineVersion: '8.0'
+      ClusterMode: disabled
+      CacheNodeType: !Ref CacheNodeType
+      NumCacheClusters: 2
+      AutomaticFailoverEnabled: true
+      MultiAZEnabled: true
+      CacheSubnetGroupName: !Ref CacheSubnets
+      SecurityGroupIds:
+        - !Ref CacheSecurityGroup
+      AtRestEncryptionEnabled: true
+      TransitEncryptionEnabled: true
+      TransitEncryptionMode: required
+      Port: 6379
+      SnapshotRetentionLimit: 1
+Outputs:
+  RedisUrl:
+    Value: !Sub 'rediss://${VoiceSlots.PrimaryEndPoint.Address}:${VoiceSlots.PrimaryEndPoint.Port}'

@@ -1,6 +1,8 @@
 package com.bolna.ai.config;
 
 import com.bolna.ai.telephony.TwilioRequests;
+import com.bolna.ai.telephony.VoiceQueue;
+import com.bolna.ai.telephony.CallbackDispatch;
 import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -34,12 +36,15 @@ class ApiSecurity {
         return http.securityMatcher("/api/**").authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.POST, TwilioRequests.INBOUND, TwilioRequests.STATUS).permitAll()
+                        .requestMatchers(HttpMethod.POST, CallbackDispatch.WEBHOOK + "/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, VoiceQueue.BASE + "/**").permitAll()
                         .requestMatchers(HttpMethod.GET, TwilioRequests.MEDIA).permitAll()
                         .anyRequest().hasRole("OPERATOR"))
                 .httpBasic(Customizer.withDefaults())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(csrf -> csrf.ignoringRequestMatchers("/api/turns/**", TwilioRequests.INBOUND,
-                        TwilioRequests.STATUS, TwilioRequests.OUTBOUND))
+                        TwilioRequests.STATUS, TwilioRequests.OUTBOUND, CallbackDispatch.WEBHOOK + "/**",
+                        VoiceQueue.BASE + "/**"))
                 .build();
     }
 }

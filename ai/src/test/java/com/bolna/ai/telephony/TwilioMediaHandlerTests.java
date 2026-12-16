@@ -6,6 +6,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.bolna.ai.model.Delivery;
+import com.bolna.ai.repository.VoiceTranscriptRepository;
 import com.bolna.ai.service.OpenAiAudio;
 import com.bolna.ai.service.ReplyService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -27,6 +28,7 @@ import static org.mockito.Mockito.when;
 
 class TwilioMediaHandlerTests {
     private static final String SID = "MZ00000000000000000000000000000001";
+    private static final String CALL = "CA00000000000000000000000000000001";
 
     @Test
     void interruptionClearsUnplayedAudioAndKeepsAcknowledgedWordsInHistory() throws Exception {
@@ -61,6 +63,8 @@ class TwilioMediaHandlerTests {
         }).when(socket).sendMessage(any());
 
         var handler = new TwilioMediaHandler(json, asr, replies, audio, 1, "");
+        var transcripts = mock(VoiceTranscriptRepository.class);
+        handler.configureTranscriptArchive(transcripts);
         try {
             handler.afterConnectionEstablished(socket);
             handler.handleTextMessage(socket, new TextMessage(startFrame()));
@@ -85,6 +89,10 @@ class TwilioMediaHandlerTests {
 
             assertThat(nextContext.get()).extracting(Message::getText)
                     .containsExactly("Hello.", "First sentence.", "Wait.");
+            verify(transcripts).open(CALL);
+            verify(transcripts).append(CALL, "caller", "Hello.");
+            verify(transcripts).append(CALL, "assistant", "First sentence.");
+            verify(transcripts, org.mockito.Mockito.never()).append(CALL, "assistant", "Second sentence.");
         } finally {
             handler.shutdown();
         }
@@ -98,9 +106,9 @@ class TwilioMediaHandlerTests {
 
     static String startFrame() {
         return """
-                {"event":"start","start":{"streamSid":"%s",
+                {"event":"start","start":{"streamSid":"%s","callSid":"%s",
                  "mediaFormat":{"encoding":"audio/x-mulaw","sampleRate":8000,"channels":1}}}
-                """.formatted(SID);
+                """.formatted(SID, CALL);
     }
 
     private static JsonNode next(LinkedBlockingQueue<JsonNode> output, String event) throws InterruptedException {

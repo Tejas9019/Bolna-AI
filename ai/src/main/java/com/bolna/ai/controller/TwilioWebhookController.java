@@ -2,7 +2,11 @@ package com.bolna.ai.controller;
 
 import java.util.Map;
 
+import com.bolna.ai.repository.CallbackRepository;
 import com.bolna.ai.telephony.TwilioRequests;
+import com.bolna.ai.telephony.VoiceQueue;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -20,9 +24,15 @@ import org.springframework.web.server.ResponseStatusException;
 class TwilioWebhookController {
     private static final Logger LOG = LoggerFactory.getLogger(TwilioWebhookController.class);
     private final TwilioRequests requests;
+    private final boolean recordCalls;
+    private final VoiceQueue queue;
 
-    TwilioWebhookController(TwilioRequests requests) {
+    TwilioWebhookController(TwilioRequests requests, ObjectProvider<CallbackRepository> callbacks,
+            ObjectProvider<VoiceQueue> queue,
+            @Value("${bolna.twilio.record-agent-calls:false}") boolean recordCalls) {
         this.requests = requests;
+        this.recordCalls = recordCalls && callbacks.getIfAvailable() != null;
+        this.queue = queue.getIfAvailable();
     }
 
     @PostMapping(path = TwilioRequests.INBOUND, consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE,
@@ -30,14 +40,7 @@ class TwilioWebhookController {
     String voice(@RequestHeader(name = "X-Twilio-Signature", required = false) String signature,
             @RequestParam Map<String, String> form) {
         verify(TwilioRequests.INBOUND, signature, form);
-        return """
-                <Response>
-                  <Connect>
-                    <Stream url="%s" statusCallback="%s" statusCallbackMethod="POST"/>
-                  </Connect>
-                  <Hangup/>
-                </Response>
-                """.formatted(requests.mediaUrl(), requests.webhook(TwilioRequests.STATUS));
+        return queue == null ? requests.agentTwiml(recordCalls, false) : queue.enter(recordCalls, false);
     }
 
     @PostMapping(path = TwilioRequests.STATUS, consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)

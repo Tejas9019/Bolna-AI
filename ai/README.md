@@ -208,3 +208,117 @@ The call path still needs a live-provider test and latency and audio-quality
 measurements. Durable conversation and callback storage, outbound idempotency
 across restarts, deployment monitoring, and agent workflow management remain
 open.
+
+## Callback requests, recordings, and voicemail
+
+Enable the MySQL profile and set these variables in the local `.env`:
+
+```properties
+BOLNA_TWILIO_ENABLED=true
+BOLNA_CALLBACKS_ENABLED=true
+BOLNA_TWILIO_TRANSCRIPT_ENABLED=true
+BOLNA_TWILIO_RECORD_AGENT_CALLS=true
+TWILIO_VERIFY_SERVICE_SID=VA...
+TWILIO_MESSAGING_SERVICE_SID=MG...
+```
+
+Set the Twilio account, auth token, outbound caller ID, and public HTTPS origin
+as described above. The signed-in caller requests a callback from `/call`,
+confirms the SMS code, and submits the request. The first attempt is due
+immediately. Each missed call schedules the next attempt 24 hours after the
+previous attempt was initiated. A completed call with a human ends the sequence.
+An answering machine receives a voicemail when Twilio detects the end of its
+greeting. After the third miss, the app queues one SMS. Provider failures with
+an uncertain outcome go to `needs_review` so the scheduler avoids duplicate calls.
+
+Point a dedicated inbound voicemail number's Voice webhook at
+`POST /api/twilio/follow-up/voicemail`. Operators can list inbound messages at
+`GET /api/voicemails` and play one at `GET /api/recordings/{recordingSid}`.
+Inbound calls to the agent can be recorded after a spoken disclosure. Direct
+inbound calls and voicemail are indexed by Twilio Call SID without an
+authenticated app user. Operators can read the corresponding agent-call
+transcript at `GET /api/call-transcripts/{callSid}`. Callback recordings and
+transcripts are scoped to the signed-in user. Twilio stores the audio and
+MySQL stores recording references and live call transcripts.
+
+## Inbound call bursts
+
+Configure a shared Redis instance with `SPRING_DATA_REDIS_URL`. Set
+`BOLNA_TWILIO_QUEUE_ENABLED=true` on every web and media instance. This uses
+Redis independently of the browser session store.
+
+Set `BOLNA_TWILIO_QUEUE_CAPACITY` to the tested aggregate number of live agent
+calls, with the same value on every instance. The default is 20 across the
+deployment. `TWILIO_MAX_CONCURRENT_CALLS` controls the separate per-instance
+limit. Set `BOLNA_TWILIO_QUEUE_MAX_WAIT_SECONDS` to the wait limit (default
+120 seconds). Configure the load balancer to forward the signed POST routes
+under `/api/twilio/admission/` and upgrade `/api/twilio/media` WebSockets.
+
+Twilio holds callers while the queue head waits for an agent slot. Redis
+expires slots after a worker stops renewing them. Callers can press 1 to leave
+a voicemail when the voicemail inbox is configured. At the wait limit or if
+the Twilio queue is full, the app offers voicemail and directs callers to
+the website to request a callback. Without an inbox, it asks callers to try
+again and ends the call.
+
+Scheduled callbacks pause when the live queue is polling for a slot or agent
+capacity is full. `BOLNA_TWILIO_OUTBOUND_INTERVAL_MS` controls the minimum
+interval between scheduled outbound voice submissions (default 1000 ms).
+
+## AWS voice workload
+
+Twilio continues to manage phone calls, the live hold queue, voice media,
+voicemail, and SMS. Use a shared ElastiCache Valkey or Redis OSS primary
+endpoint for admission. The optional [voice slots stack](infra/aws/voice-slots.yml)
+creates a private, TLS-enabled Valkey replication group in existing VPC
+subnets. Use its `RedisUrl` output as `SPRING_DATA_REDIS_URL`.
+
+The [voice jobs stack](infra/aws/voice-jobs.yml) creates two SQS queues,
+their dead-letter queues, an SNS recording event topic, and a task IAM
+policy. Deploy that stack with `CAPABILITY_IAM` and attach
+`VoiceJobTaskPolicyArn` to the ECS **task role** or the role used by the app.
+The AWS SDK uses its default credentials provider chain. Configure the app
+with the stack outputs and keep the signed Twilio callbacks pointed to the
+app's public HTTPS host. On larger deployments, set
+`BOLNA_AWS_WORKER_ENABLED=false` on the web and media tasks and `true` on
+dedicated worker tasks. Keep `BOLNA_AWS_JOBS_ENABLED=true` on both so web tasks
+write to the outbox and only the worker tasks poll AWS. Attach the AWS job
+policy to the worker task role.
+
+```properties
+SPRING_PROFILES_ACTIVE=google,mysql,production
+SPRING_DATA_REDIS_URL=rediss://<primary-endpoint>:6379
+BOLNA_TWILIO_ENABLED=true
+BOLNA_TWILIO_QUEUE_ENABLED=true
+BOLNA_CALLBACKS_ENABLED=true
+BOLNA_AWS_JOBS_ENABLED=true
+AWS_REGION=<stack-region>
+BOLNA_AWS_CALLBACK_QUEUE_URL=<CallbackQueueUrl>
+BOLNA_AWS_RECORDING_QUEUE_URL=<RecordingQueueUrl>
+BOLNA_AWS_RECORDING_TOPIC_ARN=<RecordingTopicArn>
+```
+
+Retain the Twilio, MySQL, and OpenAI settings documented above. Place the
+tasks in a network that can reach the private cache and database and has
+outbound access to SQS, SNS, Google, OpenAI, and Twilio as required by each
+task's role. Enable the existing transcript and recording
+flags to capture both parts of call history.
+
+MySQL keeps callback due times and attempt numbers. The relay publishes due
+work to SQS, and workers claim the matching attempt in MySQL before calling
+Twilio. Redis limits shared outbound starts and gives callers in the hold
+queue priority. If Redis defers a call or a publish is lost, its MySQL row
+remains due for later publication. Uncertain Twilio outcomes go to
+`needs_review` to avoid automatically dialing or texting twice.
+
+The signed Twilio recording webhook writes a MySQL outbox row before
+acknowledging it. The relay publishes `recording.ready` through SNS to the
+recording SQS queue, and its worker indexes the recording before
+acknowledging delivery. Messages contain job or recording identifiers and
+metadata. Audio remains on Twilio. Consumers expect duplicate deliveries,
+and permanently invalid queue messages go to the configured dead-letter queue.
+
+For analytics, subscribe another consumer to the recording event topic and
+forward its events to Kinesis Data Streams or an existing Kafka/MSK pipeline.
+The live audio WebSocket and admission decisions stay outside that event
+pipeline.

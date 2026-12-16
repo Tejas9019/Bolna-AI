@@ -1,0 +1,96 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Bolna background voice work and recording event fan-out
+Resources:
+  CallbackDeadLetters:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+  RecordingDeadLetters:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+  CallbackQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 120
+      ReceiveMessageWaitTimeSeconds: 10
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt CallbackDeadLetters.Arn
+        maxReceiveCount: 5
+  RecordingQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 90
+      ReceiveMessageWaitTimeSeconds: 10
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt RecordingDeadLetters.Arn
+        maxReceiveCount: 5
+  RecordingTopic:
+    Type: AWS::SNS::Topic
+  RecordingQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref RecordingQueue
+        - !Ref RecordingDeadLetters
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: sns.amazonaws.com
+            Action: sqs:SendMessage
+            Resource:
+              - !GetAtt RecordingQueue.Arn
+              - !GetAtt RecordingDeadLetters.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !Ref RecordingTopic
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+  RecordingSubscription:
+    Type: AWS::SNS::Subscription
+    DependsOn: RecordingQueuePolicy
+    Properties:
+      TopicArn: !Ref RecordingTopic
+      Protocol: sqs
+      Endpoint: !GetAtt RecordingQueue.Arn
+      RawMessageDelivery: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt RecordingDeadLetters.Arn
+  VoiceJobExecutionPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: sqs:SendMessage
+            Resource: !GetAtt CallbackQueue.Arn
+          - Effect: Allow
+            Action:
+              - sqs:ReceiveMessage
+              - sqs:DeleteMessage
+            Resource:
+              - !GetAtt CallbackQueue.Arn
+              - !GetAtt RecordingQueue.Arn
+          - Effect: Allow
+            Action: sns:Publish
+            Resource: !Ref RecordingTopic
+Outputs:
+  CallbackQueueUrl:
+    Value: !Ref CallbackQueue
+  RecordingQueueUrl:
+    Value: !Ref RecordingQueue
+  RecordingTopicArn:
+    Value: !Ref RecordingTopic
+  VoiceJobTaskPolicyArn:
+    Value: !Ref VoiceJobExecutionPolicy
+  CallbackDeadLetterQueueUrl:
+    Value: !Ref CallbackDeadLetters
+  RecordingDeadLetterQueueUrl:
+    Value: !Ref RecordingDeadLetters

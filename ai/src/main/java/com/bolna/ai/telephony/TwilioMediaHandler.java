@@ -12,6 +12,7 @@ import java.util.concurrent.Semaphore;
 
 import com.bolna.ai.model.CallerTranscript;
 import com.bolna.ai.model.Delivery;
+import com.bolna.ai.repository.VoiceTranscriptRepository;
 import com.bolna.ai.service.OpenAiAudio;
 import com.bolna.ai.service.ReplyService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -20,6 +21,8 @@ import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -50,6 +53,8 @@ public class TwilioMediaHandler extends TextWebSocketHandler {
     private final Semaphore capacity;
     private final Scheduler speechWorkers;
     private final String greeting;
+    private VoiceTranscriptRepository transcripts;
+    private SharedCallSlots sharedSlots;
 
     TwilioMediaHandler(ObjectMapper json, RealtimeTranscription transcription, ReplyService replies,
             OpenAiAudio audio, @Value("${bolna.twilio.max-concurrent-calls}") int maxCalls,
@@ -64,6 +69,16 @@ public class TwilioMediaHandler extends TextWebSocketHandler {
         this.capacity = new Semaphore(maxCalls);
         this.speechWorkers = Schedulers.newBoundedElastic(maxCalls, 4, "phone-speech");
         this.greeting = greeting.strip();
+    }
+
+    @Autowired(required = false)
+    void configureTranscriptArchive(VoiceTranscriptRepository transcripts) {
+        this.transcripts = transcripts;
+    }
+
+    @Autowired(required = false)
+    void configureSharedSlots(SharedCallSlots sharedSlots) {
+        this.sharedSlots = sharedSlots;
     }
 
     @Override
@@ -120,7 +135,10 @@ public class TwilioMediaHandler extends TextWebSocketHandler {
         private Disposable response;
         private Disposable setupTimeout;
         private Disposable callTimeout;
+        private Disposable slotHeartbeat;
+        private String slotOwner;
         private String streamSid;
+        private String callSid;
         private String callerItem;
         private long generation;
         private long markId;
@@ -179,8 +197,51 @@ public class TwilioMediaHandler extends TextWebSocketHandler {
                 return;
             }
             streamSid = sid;
+            String receivedCallSid = start.path("callSid").asText();
+            if (sharedSlots != null && !claimSlot(receivedCallSid)) {
+                close(CloseStatus.SERVICE_OVERLOAD);
+                return;
+            }
+            if (receivedCallSid.matches("CA[0-9a-fA-F]{32}")) {
+                callSid = receivedCallSid;
+                archive(null, null);
+            }
             asr = transcription.open(this);
             LOG.info("Twilio media stream opened stream={}", streamSid);
+        }
+
+        private boolean claimSlot(String sid) {
+            if (!SharedCallSlots.validCallSid(sid)) {
+                return false;
+            }
+            String owner = java.util.UUID.randomUUID().toString();
+            try {
+                if (!sharedSlots.claim(sid, owner)) {
+                    return false;
+                }
+            } catch (DataAccessException failure) {
+                LOG.warn("Could not claim Twilio media slot call={}", sid);
+                return false;
+            }
+            slotOwner = owner;
+            slotHeartbeat = Flux.interval(Duration.ofSeconds(12))
+                    .publishOn(Schedulers.boundedElastic(), 1)
+                    .subscribe(ignored -> renewSlot(), error -> close(CloseStatus.SERVER_ERROR));
+            return true;
+        }
+
+        private synchronized void renewSlot() {
+            if (closed) {
+                return;
+            }
+            try {
+                if (sharedSlots.renew(callSid, slotOwner)) {
+                    return;
+                }
+            } catch (DataAccessException failure) {
+                LOG.warn("Could not renew Twilio media slot call={}", callSid);
+            }
+            close(CloseStatus.SERVICE_OVERLOAD);
         }
 
         private void appendAudio(JsonNode media) {
@@ -200,6 +261,14 @@ public class TwilioMediaHandler extends TextWebSocketHandler {
         public synchronized void ready() {
             if (closed || ready) {
                 return;
+            }
+            if (slotOwner != null) {
+                try {
+                    sharedSlots.markReady(callSid);
+                } catch (DataAccessException failure) {
+                    close(CloseStatus.SERVER_ERROR);
+                    return;
+                }
             }
             ready = true;
             if (setupTimeout != null) {
@@ -221,7 +290,11 @@ public class TwilioMediaHandler extends TextWebSocketHandler {
 
         @Override
         public synchronized void transcript(String itemId, String text) {
-            if (closed || !itemId.equals(callerItem) || text.isBlank()) {
+            if (closed || itemId.isBlank() || text.isBlank()) {
+                return;
+            }
+            archive("caller", text);
+            if (!itemId.equals(callerItem)) {
                 return;
             }
             callerItem = null;
@@ -274,10 +347,27 @@ public class TwilioMediaHandler extends TextWebSocketHandler {
             if (text == null) {
                 return;
             }
+            archive("assistant", text);
             if (!history.isEmpty() && history.getLast() instanceof AssistantMessage prior) {
                 history.set(history.size() - 1, new AssistantMessage(prior.getText() + " " + text));
             } else {
                 addHistory(new AssistantMessage(text));
+            }
+        }
+
+        private void archive(String speaker, String utterance) {
+            if (transcripts == null || callSid == null) {
+                return;
+            }
+            try {
+                if (speaker == null) {
+                    transcripts.open(callSid);
+                } else {
+                    transcripts.append(callSid, speaker, utterance);
+                }
+            } catch (DataAccessException failure) {
+                LOG.warn("Could not archive Twilio transcript call={} error={}",
+                        callSid, failure.getClass().getSimpleName());
             }
         }
 
@@ -336,6 +426,14 @@ public class TwilioMediaHandler extends TextWebSocketHandler {
             }
             if (callTimeout != null) {
                 callTimeout.dispose();
+            }
+            if (slotHeartbeat != null) {
+                slotHeartbeat.dispose();
+                try {
+                    sharedSlots.release(callSid, slotOwner);
+                } catch (DataAccessException failure) {
+                    LOG.warn("Could not release Twilio media slot call={}", callSid);
+                }
             }
             if (asr != null) {
                 asr.close();
